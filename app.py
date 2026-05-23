@@ -495,7 +495,7 @@ class SRTToolWindow(QWidget):
             e1, e2 = row.get("e1"), row.get("e2")
             if e1:
                 et = row.get("error_types")
-                self.left_entries_layout.addWidget(self._make_card(e1.index, e1.start_time, e1.end_time, row.get("left_text",""), error_types=et))
+                self.left_entries_layout.addWidget(self._make_card(e1.index, e1.start_time, e1.end_time, row.get("left_text",""), err_types=et))
             else:
                 lbl = QLabel("—"); lbl.setAlignment(Qt.AlignCenter); lbl.setStyleSheet("color:#4b5563; border:none;")
                 self.left_entries_layout.addWidget(lbl)
@@ -505,7 +505,7 @@ class SRTToolWindow(QWidget):
             if e2:
                 et = row.get("error_types")
                 rc = row.get("right_color", "rgba(0,0,0,0.3)")
-                self.right_entries_layout.addWidget(self._make_card(e2.index, e2.start_time, e2.end_time, row.get("right_text",""), color=rc, error_types=et))
+                self.right_entries_layout.addWidget(self._make_card(e2.index, e2.start_time, e2.end_time, row.get("right_text",""), color=rc, err_types=et))
             else:
                 lbl = QLabel("—"); lbl.setAlignment(Qt.AlignCenter); lbl.setStyleSheet("color:#4b5563; border:none;")
                 self.right_entries_layout.addWidget(lbl)
