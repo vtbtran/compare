@@ -9,11 +9,17 @@ from PyQt5.QtWidgets import (
     QFileDialog, QListWidget, QProgressBar, QMessageBox, QSpinBox,
     QGroupBox, QRadioButton, QCheckBox, QSplitter, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QPlainTextEdit,
-    QStackedWidget, QFrame, QScrollArea, QTextEdit
+    QStackedWidget, QFrame, QScrollArea, QTextEdit, QLineEdit, QComboBox
 )
-from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer, QObject
 from PyQt5.QtGui import QFont, QColor
 from srt_parser import parse_srt_file, compare_srt_files, save_srt_file, SubtitleEntry
+from downloader import BilibiliDownloader
+
+class SignalEmitter(QObject):
+    progress = pyqtSignal(float, str)
+    finished = pyqtSignal()
+    error = pyqtSignal(str)
 
 class CompareThread(QThread):
     finished = pyqtSignal(dict)
@@ -45,8 +51,27 @@ class SRTToolWindow(QWidget):
         self._compare_batch_size = 100
         self._compare_is_loading = False
         self._scroll_syncing = False
+        
+        # Downloader initialization
+        self.signals = SignalEmitter()
+        self.signals.progress.connect(self._on_progress)
+        self.signals.finished.connect(self._on_finished)
+        self.signals.error.connect(self._on_error)
+        self.downloader = BilibiliDownloader(
+            progress_callback=self.emit_progress,
+            finished_callback=self.emit_finished,
+            error_callback=self.emit_error
+        )
+
         self._init_ui()
         self._apply_style()
+
+    def emit_progress(self, percent, speed):
+        self.signals.progress.emit(percent, speed)
+    def emit_finished(self):
+        self.signals.finished.emit()
+    def emit_error(self, error_msg):
+        self.signals.error.emit(error_msg)
 
     def _apply_style(self):
         self.setStyleSheet("""
@@ -87,8 +112,10 @@ class SRTToolWindow(QWidget):
         self.stacked.setStyleSheet("background: #1a1a2e;")
         self.compare_page = self._create_compare_page()
         self.split_page = self._create_split_page()
+        self.download_page = self._create_download_page()
         self.stacked.addWidget(self.compare_page)
         self.stacked.addWidget(self.split_page)
+        self.stacked.addWidget(self.download_page)
         root.addWidget(self.stacked, 1)
 
     def _create_sidebar(self):
@@ -121,7 +148,13 @@ class SRTToolWindow(QWidget):
         self.btn_nav_split.setCheckable(True)
         self.btn_nav_split.clicked.connect(lambda: self._switch_page(1))
         layout.addWidget(self.btn_nav_split)
-        self.nav_buttons = [self.btn_nav_compare, self.btn_nav_split]
+        
+        self.btn_nav_download = QPushButton("⬇️ Tải Video")
+        self.btn_nav_download.setCheckable(True)
+        self.btn_nav_download.clicked.connect(lambda: self._switch_page(2))
+        layout.addWidget(self.btn_nav_download)
+        
+        self.nav_buttons = [self.btn_nav_compare, self.btn_nav_split, self.btn_nav_download]
         layout.addStretch()
         self.status_label = QLabel("Sẵn sàng")
         self.status_label.setStyleSheet("color: #fbbf24; font-size: 11px; padding: 8px;")
@@ -604,6 +637,153 @@ class SRTToolWindow(QWidget):
             QMessageBox.information(self, "Thông báo", "Không có nội dung để copy."); return
         QApplication.clipboard().setText(text)
         QMessageBox.information(self, "Đã copy", "Đã copy nội dung nhóm vào clipboard!")
+
+    # ===== DOWNLOAD PAGE =====
+    def _create_download_page(self):
+        page = QWidget()
+        page.setStyleSheet("background: #1a1a2e; color: #F1F5F9;")
+        main_layout = QVBoxLayout(page)
+        main_layout.setContentsMargins(32, 32, 32, 32)
+        main_layout.setSpacing(20)
+        card_style = "QFrame { background: rgba(22,33,62,0.5); border: 1px solid rgba(255,255,255,0.1); border-radius: 10px; }"
+        center_panel = QFrame()
+        center_panel.setStyleSheet(card_style)
+        center_vbox = QVBoxLayout(center_panel)
+        center_vbox.setContentsMargins(24, 24, 24, 24)
+        center_vbox.setSpacing(20)
+
+        title_lbl = QLabel("Video Downloader")
+        title_lbl.setStyleSheet("font-size: 18px; font-weight: bold; border: none; background: transparent; padding-bottom: 10px;")
+        center_vbox.addWidget(title_lbl)
+
+        url_layout = QHBoxLayout()
+        url_label = QLabel("URL Video:")
+        url_label.setFixedWidth(110)
+        url_label.setStyleSheet("border: none; background: transparent;")
+        self.url_entry = QLineEdit()
+        self.url_entry.setPlaceholderText("Dán link video Bilibili / YouTube vào đây...")
+        url_layout.addWidget(url_label)
+        url_layout.addWidget(self.url_entry)
+        center_vbox.addLayout(url_layout)
+
+        browser_layout = QHBoxLayout()
+        browser_label = QLabel("Trình duyệt VIP:")
+        browser_label.setFixedWidth(110)
+        browser_label.setStyleSheet("border: none; background: transparent;")
+        self.browser_dropdown = QComboBox()
+        self.browser_dropdown.addItems(["None", "chrome", "edge", "firefox", "brave", "opera", "vivaldi", "Chọn file cookies.txt..."])
+        self.browser_dropdown.currentTextChanged.connect(self.on_browser_select)
+        browser_layout.addWidget(browser_label)
+        browser_layout.addWidget(self.browser_dropdown)
+        
+        browser_note = QLabel("(Chọn trình duyệt đang đăng nhập tài khoản VIP)")
+        browser_note.setStyleSheet("color: #64748b; font-size: 11px; border: none; background: transparent; margin-left: 10px;")
+        browser_layout.addWidget(browser_note)
+        browser_layout.addStretch()
+        center_vbox.addLayout(browser_layout)
+
+        quality_layout = QHBoxLayout()
+        quality_label = QLabel("Chất lượng:")
+        quality_label.setFixedWidth(110)
+        quality_label.setStyleSheet("border: none; background: transparent;")
+        self.quality_dropdown = QComboBox()
+        self.quality_dropdown.addItems(["Cao nhất (4K/8K)", "best", "1080p", "720p"])
+        quality_layout.addWidget(quality_label)
+        quality_layout.addWidget(self.quality_dropdown)
+        quality_layout.addStretch()
+        center_vbox.addLayout(quality_layout)
+
+        save_layout = QHBoxLayout()
+        save_label = QLabel("Lưu tại:")
+        save_label.setFixedWidth(110)
+        save_label.setStyleSheet("border: none; background: transparent;")
+        self.save_entry = QLineEdit()
+        self.save_entry.setText(os.path.join(os.path.expanduser("~"), "Downloads"))
+        self.save_entry.setReadOnly(True)
+        btn_blue = "QPushButton { background: #2563eb; color: white; padding: 6px 12px; border-radius: 6px; font-weight: 600; border: none; } QPushButton:hover { background: #3b82f6; }"
+        self.save_button = QPushButton("Chọn thư mục")
+        self.save_button.setStyleSheet(btn_blue)
+        self.save_button.clicked.connect(self.browse_folder)
+        save_layout.addWidget(save_label)
+        save_layout.addWidget(self.save_entry)
+        save_layout.addWidget(self.save_button)
+        center_vbox.addLayout(save_layout)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setValue(0)
+        center_vbox.addWidget(self.progress_bar)
+
+        self.dl_status_label = QLabel("Sẵn sàng")
+        self.dl_status_label.setStyleSheet("color: #fbbf24; font-size: 12px; border: none; background: transparent;")
+        self.dl_status_label.setAlignment(Qt.AlignCenter)
+        center_vbox.addWidget(self.dl_status_label)
+
+        self.download_button = QPushButton("⚡ TẢI XUỐNG")
+        self.download_button.setStyleSheet("""
+            QPushButton { background: #16a34a; color: white; padding: 12px 24px; border-radius: 8px; font-size: 15px; font-weight: bold; border: none; margin-top: 10px; }
+            QPushButton:hover { background: #22c55e; }
+            QPushButton:disabled { background: #475569; color: #94a3b8; }
+        """)
+        self.download_button.clicked.connect(self.start_download)
+        center_vbox.addWidget(self.download_button)
+
+        center_vbox.addStretch()
+        main_layout.addWidget(center_panel)
+        return page
+
+    def on_browser_select(self, choice):
+        if choice == "Chọn file cookies.txt...":
+            file_path, _ = QFileDialog.getOpenFileName(
+                self, "Chọn file cookies.txt", "", "Text Files (*.txt);;All Files (*.*)"
+            )
+            if file_path:
+                if self.browser_dropdown.findText(file_path) == -1:
+                    self.browser_dropdown.insertItem(0, file_path)
+                self.browser_dropdown.setCurrentText(file_path)
+            else:
+                self.browser_dropdown.setCurrentText("None")
+
+    def browse_folder(self):
+        folder_selected = QFileDialog.getExistingDirectory(self, "Chọn thư mục")
+        if folder_selected:
+            self.save_entry.setText(folder_selected)
+
+    def _on_progress(self, percent, speed):
+        self.progress_bar.setValue(int(percent))
+        self.dl_status_label.setText(f"Đang tải: {percent}% - Tốc độ: {speed}")
+        self.dl_status_label.setStyleSheet("color: white; font-size: 12px; border: none; background: transparent;")
+
+    def _on_finished(self):
+        self.progress_bar.setValue(100)
+        self.dl_status_label.setText("Tải xuống hoàn tất!")
+        self.dl_status_label.setStyleSheet("color: #22c55e; font-size: 12px; font-weight: bold; border: none; background: transparent;")
+        self.download_button.setEnabled(True)
+        self.download_button.setText("⚡ TẢI XUỐNG")
+
+    def _on_error(self, error_msg):
+        self.dl_status_label.setText(f"Lỗi: {error_msg}")
+        self.dl_status_label.setStyleSheet("color: #ef4444; font-size: 12px; font-weight: bold; border: none; background: transparent;")
+        self.download_button.setEnabled(True)
+        self.download_button.setText("⚡ TẢI XUỐNG")
+
+    def start_download(self):
+        url = self.url_entry.text().strip()
+        if not url:
+            self.dl_status_label.setText("Vui lòng nhập đường link video!")
+            self.dl_status_label.setStyleSheet("color: #ef4444; font-size: 12px; font-weight: bold; border: none; background: transparent;")
+            return
+            
+        save_path = self.save_entry.text()
+        browser = self.browser_dropdown.currentText()
+        quality = self.quality_dropdown.currentText()
+
+        self.dl_status_label.setText("Đang bắt đầu tải...")
+        self.dl_status_label.setStyleSheet("color: white; font-size: 12px; border: none; background: transparent;")
+        self.progress_bar.setValue(0)
+        self.download_button.setEnabled(False)
+        self.download_button.setText("⏳ ĐANG TẢI...")
+        
+        self.downloader.download(url, save_path, browser, quality)
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

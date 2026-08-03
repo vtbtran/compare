@@ -118,13 +118,18 @@ def compare_srt_files(file1: Path, file2: Path, tolerance_ms: int = 0) -> Dict:
     
     errors = []
     per_entry_stats = []
-    min_len = min(len(file1_entries), len(file2_entries))
     
-    # So sánh từng entry
-    for i in range(min_len):
-        entry1 = file1_entries[i]
-        entry2 = file2_entries[i]
+    file2_map = {e.index: e for e in file2_entries}
+    total_compared = 0
+    
+    # So sánh từng entry theo index
+    for i, entry1 in enumerate(file1_entries):
+        entry2 = file2_map.get(entry1.index)
         
+        if entry2 is None:
+            continue
+            
+        total_compared += 1
         entry1_start = entry1.get_start_ms()
         entry1_end = entry1.get_end_ms()
         entry2_start = entry2.get_start_ms()
@@ -190,10 +195,10 @@ def compare_srt_files(file1: Path, file2: Path, tolerance_ms: int = 0) -> Dict:
         'file1_entries': len(file1_entries),
         'file2_entries': len(file2_entries),
         'matched': correct_entries,
-        'total_compared': min_len,
+        'total_compared': total_compared,
         'per_entry_stats': per_entry_stats,
-        'file1_extra': file1_entries[min_len:] if len(file1_entries) > min_len else [],
-        'file2_extra': file2_entries[min_len:] if len(file2_entries) > min_len else []
+        'file1_extra': [],
+        'file2_extra': []
     }
 
 
